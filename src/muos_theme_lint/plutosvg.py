@@ -86,19 +86,25 @@ def read_svg_root(path: str | Path) -> tuple[ET.Element | None, list[Finding]]:
     """
     path = Path(path)
     try:
-        raw = path.read_bytes()
+        st = path.stat()
     except OSError as exc:
         return None, [
-            Finding("error", "PLUTOSVG_XML_PARSE", f"cannot read file: {exc}", str(path))
+            Finding("error", "PLUTOSVG_XML_PARSE", f"cannot stat file: {exc}", str(path))
         ]
-    if len(raw) > _MAX_SVG_BYTES:
+    if st.st_size > _MAX_SVG_BYTES:
         return None, [
             Finding(
                 "error",
                 "PLUTOSVG_XML_PARSE",
-                f"SVG exceeds {_MAX_SVG_BYTES} byte limit ({len(raw)} bytes)",
+                f"SVG exceeds {_MAX_SVG_BYTES} byte limit ({st.st_size} bytes)",
                 str(path),
             )
+        ]
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        return None, [
+            Finding("error", "PLUTOSVG_XML_PARSE", f"cannot read file: {exc}", str(path))
         ]
 
     text = _decode_svg_bytes(raw)
@@ -175,8 +181,14 @@ def lint_svg_tree(path: str | Path) -> list[Finding]:
             attr_local = _local_name(attr)
             if attr_local == "href":
                 stripped = value.strip()
-                if stripped.startswith(_EXTERNAL_PREFIXES):
+                lowered = stripped.lower()
+                if stripped and not (lowered.startswith("#") or lowered.startswith("data:")):
                     external_refs.append(f"<{tag} {attr_local}={stripped!r}>")
+            if "url(" in value.lower():
+                for match in re.findall(r"url\(\s*['\"]?([^)'\"]+)['\"]?\s*\)", value, re.IGNORECASE):
+                    m_low = match.strip().lower()
+                    if m_low and not (m_low.startswith("#") or m_low.startswith("data:")):
+                        external_refs.append(f"<{tag} {attr_local}=url({match.strip()!r})>")
             if "currentcolor" in value.lower():
                 current_color.append(f"<{tag} {attr_local}>")
 
@@ -395,7 +407,7 @@ def png_is_blank(data: bytes) -> bool:
         chunk = data[position + 8:position + 8 + length]
         position += 12 + length
         if chunk_type == b"IHDR":
-            if length < 13:
+            if length != 13 or len(chunk) != 13:
                 return True
             ihdr = struct.unpack(">IIBBBBB", chunk)
         elif chunk_type == b"IDAT":

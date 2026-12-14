@@ -41,8 +41,10 @@ class Finding:
         }
 
     def __str__(self) -> str:
-        location = f"{self.path}: " if self.path else ""
-        return f"[{self.severity}] {location}{self.code}: {self.message}"
+        safe_path = self.path.replace("\r", "\\r").replace("\n", "\\n")
+        safe_msg = self.message.replace("\r", "\\r").replace("\n", "\\n")
+        location = f"{safe_path}: " if safe_path else ""
+        return f"[{self.severity}] {location}{self.code}: {safe_msg}"
 
 
 @dataclass

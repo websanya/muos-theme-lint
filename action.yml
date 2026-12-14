@@ -39,11 +39,12 @@ runs:
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_NO_RASTER: ${{ inputs.no-raster }}
       run: |
-        args=(validate "$INPUT_THEME_DIR" --res "$INPUT_RES" --format "$INPUT_FORMAT")
+        args=(validate --res "$INPUT_RES" --format "$INPUT_FORMAT")
         if [ "$INPUT_STRICT" = "true" ]; then
           args+=(--strict)
         fi
         if [ "$INPUT_NO_RASTER" = "true" ]; then
           args+=(--no-raster)
         fi
+        args+=(-- "$INPUT_THEME_DIR")
         PYTHONPATH="$ACTION_PATH/src" python3 -P -m muos_theme_lint "${args[@]}"

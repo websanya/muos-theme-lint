@@ -126,3 +126,25 @@ def test_cli_validate_json_and_strict(tmp_path: Path, capsys: pytest.CaptureFixt
     )
     assert main(["validate", str(tmp_path), "--no-raster"]) == 0
     assert main(["validate", str(tmp_path), "--no-raster", "--strict"]) == 1
+
+
+def test_v011_regressions_symlink_and_uppercase_href(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    # Uppercase HTTP:// and relative href must be caught by allowlist.
+    upper_svg = tmp_path / "glyph" / "muxlaunch" / "ext.svg"
+    upper_svg.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<image href="HTTP://example.com/x.png"/></svg>',
+        encoding="utf-8",
+    )
+    findings = lint_svg_tree(upper_svg)
+    assert any(f.code == "PLUTOSVG_EXTERNAL_REF" for f in findings)
+
+    # Symlink escaping theme root must be rejected as UNSAFE_SYMLINK.
+    outside = tmp_path.parent / "outside.ini"
+    outside.write_text("[x]\nA=1\n", encoding="utf-8")
+    link = tmp_path / "scheme" / "escape.ini"
+    link.symlink_to(outside)
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "UNSAFE_SYMLINK" for f in report.errors)
+

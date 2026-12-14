@@ -21,7 +21,8 @@ from pathlib import Path
 from . import plutosvg
 from .models import Finding, LintReport
 
-SCHEME_SUFFIXES = (".ini", ".muxalt")
+SCHEME_SUFFIXES = (".ini",)
+_MAX_INI_BYTES = 1 * 1024 * 1024
 
 METADATA_FILES = ("name.txt", "version.txt", "credits.txt")
 
@@ -435,15 +436,37 @@ def _check_explore_grid_blank(items: dict[str, str], theme: Path, rel: str, repo
         )
 
 
+def _is_safe_theme_file(path: Path, theme_root: Path) -> bool:
+    if path.is_symlink():
+        return False
+    try:
+        resolved = path.resolve()
+        resolved.relative_to(theme_root)
+    except (OSError, ValueError):
+        return False
+    return resolved.is_file()
+
+
 def lint_scheme_file(path: Path, theme: Path, report: LintReport) -> None:
     """Parse and run every INI-level check on one scheme file."""
     rel = _relative(path, theme)
-    parser = configparser.ConfigParser(interpolation=None, strict=True)
+    if not _is_safe_theme_file(path, theme.resolve()):
+        report.add(Finding("error", "UNSAFE_SYMLINK", "symlink or path outside theme root skipped", rel))
+        return
+    try:
+        if path.stat().st_size > _MAX_INI_BYTES:
+            report.add(Finding("error", "INI_PARSE", f"INI file exceeds {_MAX_INI_BYTES} byte limit", rel))
+            return
+    except OSError as exc:
+        report.add(Finding("error", "INI_PARSE", f"cannot stat INI: {exc}", rel))
+        return
+    parser = configparser.ConfigParser(interpolation=None, strict=True, delimiters=("=",))
     parser.optionxform = str  # preserve key case (*_ALPHA, COLOR/COLOUR traps)
     try:
-        parser.read(path, encoding="utf-8")
+        with path.open("r", encoding="utf-8-sig") as fh:
+            parser.read_file(fh)
     except (configparser.Error, UnicodeDecodeError, OSError) as exc:
-        report.add(Finding("error", "INI_PARSE", f"cannot parse INI: {exc}", rel))
+        report.add(Finding("error", "INI_PARSE", f"cannot parse INI: {type(exc).__name__}", rel))
         return
 
     if not parser.sections():
@@ -485,8 +508,12 @@ def _check_deprecated_glyphs(theme: Path, report: LintReport) -> None:
 
 def _check_svgs(theme: Path, report: LintReport, raster: plutosvg.RasterCheckCache | None) -> int:
     svg_count = 0
+    theme_root = theme.resolve()
     for path in sorted(theme.rglob("*.svg")):
-        if not path.is_file():
+        if path.is_symlink() or not _is_safe_theme_file(path, theme_root):
+            report.add(
+                Finding("error", "UNSAFE_SYMLINK", "symlink SVG outside theme root skipped", _relative(path, theme))
+            )
             continue
         svg_count += 1
         rel = _relative(path, theme)

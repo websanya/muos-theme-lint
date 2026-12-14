@@ -2,6 +2,13 @@
 
 All notable changes to `muos-theme-lint` are documented in this file.
 
+## [0.1.1], 2026-12-14
+
+### Fixed
+- Blocked symlinks and paths resolving outside the theme directory across INI and SVG scans, and enforced size limits (`stat().st_size`) before reading files.
+- Tightened `PLUTOSVG_EXTERNAL_REF` to a case-insensitive allowlist (`#fragment` and `data:` only, including `url(...)` attributes) so uppercase or relative external refs are caught before rasterization.
+- Added `utf-8-sig` and `=`-only INI parsing via `read_file()`, skipped binary `.muxalt` archives from INI parsing, escaped newlines in CLI findings, and passed `--` before `theme-dir` in `action.yml`.
+
 ## [0.1.0], 2026-12-14
 
 ### Added
