@@ -1,0 +1,49 @@
+name: "muOS Theme Lint"
+description: "Validate muOS theme INI schemes, contrast, layout traps, and PlutoSVG glyph compatibility"
+author: "websanya"
+branding:
+  icon: "check-circle"
+  color: "orange"
+
+inputs:
+  theme-dir:
+    description: "Path to the muOS theme directory to validate"
+    required: true
+  resolution:
+    description: "Target screen resolution (e.g. 640x480)"
+    required: false
+    default: "640x480"
+  format:
+    description: "Output format (text or json)"
+    required: false
+    default: "text"
+  strict:
+    description: "Fail on warnings as well as errors (true or false)"
+    required: false
+    default: "false"
+  no-raster:
+    description: "Skip optional rsvg-convert/plutosvg blank-render check (true or false)"
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run muos-theme-lint
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_THEME_DIR: ${{ inputs.theme-dir }}
+        INPUT_RES: ${{ inputs.resolution }}
+        INPUT_FORMAT: ${{ inputs.format }}
+        INPUT_STRICT: ${{ inputs.strict }}
+        INPUT_NO_RASTER: ${{ inputs.no-raster }}
+      run: |
+        args=(validate "$INPUT_THEME_DIR" --res "$INPUT_RES" --format "$INPUT_FORMAT")
+        if [ "$INPUT_STRICT" = "true" ]; then
+          args+=(--strict)
+        fi
+        if [ "$INPUT_NO_RASTER" = "true" ]; then
+          args+=(--no-raster)
+        fi
+        PYTHONPATH="$ACTION_PATH/src" python3 -P -m muos_theme_lint "${args[@]}"
