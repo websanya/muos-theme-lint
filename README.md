@@ -4,7 +4,8 @@ Static theme validator and PlutoSVG glyph compatibility linter for muOS themes, 
 
 ## Why
 
-muOS renders UI themes with LVGL and PlutoSVG (a lightweight SVG subset) and parses INI schemes with strict key spelling and layout conventions. Many subtle bugs only show up after copying a `.muxthm` archive onto a handheld:
+muOS renders UI themes with LVGL and PlutoSVG, which renders a subset of SVG, and parses INI schemes with strict key spelling and layout conventions. Many subtle bugs only show up after copying a `.muxthm` archive onto a handheld:
+
 - US `RECOLOR` instead of UK `RECOLOUR`, or UK `COLOUR` outside the few keys muOS expects
 - `currentColor`, `<filter>`, `<style>`, or missing `viewBox` causing glyphs to render black or blank in PlutoSVG
 - `[grid] NAVIGATION_TYPE = 4` trapping single-row carousels on the first row
@@ -13,20 +14,20 @@ muOS renders UI themes with LVGL and PlutoSVG (a lightweight SVG subset) and par
 
 `muos-theme-lint` catches these issues locally and in CI before packaging.
 
-## Quick Start
+## Quick start
 
 ```bash
 pip install -e .
 ```
 
-Validate a theme directory:
+Validate a theme directory.
 
 ```bash
 muos-theme-lint validate ./my-theme --res 640x480
 muos-theme-lint validate ./my-theme --format json --strict
 ```
 
-Render SVG glyph previews (requires `rsvg-convert` or `plutosvg` on `PATH`):
+Render SVG glyph previews (requires `rsvg-convert` or `plutosvg` on `PATH`).
 
 ```bash
 muos-theme-lint render ./my-theme/glyph --out ./previews --size 48
@@ -42,12 +43,14 @@ muos-theme-lint render ./my-theme/glyph --out ./previews --size 48
     strict: "false"
 ```
 
-## Rule Codes
+## Rule codes
 
-- **Metadata & Structure:** `MISSING_META`, `EMPTY_META`, `INVALID_ACTIVE_ALT`, `NO_SCHEMES`, `INI_PARSE_ERROR`, `DEPRECATED_GLYPH_NAME`
-- **INI Traps:** `SPELLING_RECOLOR_US`, `SPELLING_COLOUR_UK`, `QUOTED_SEPARATOR`, `HEX_HASH_PREFIX`, `HEX_FORMAT`, `ALPHA_RANGE`, `ALPHA_TYPE`, `GRID_NAV_SINGLE_LINE`, `EXPLORE_GRID_BLANK`
-- **Contrast:** `LOW_CONTRAST_FOCUS`, `MED_CONTRAST_FOCUS`, `LOW_CONTRAST_GRID_FOCUS`, `MED_CONTRAST_GRID_FOCUS`
-- **PlutoSVG:** `PLUTOSVG_XML_PARSE`, `PLUTOSVG_MISSING_VIEWBOX`, `PLUTOSVG_UNSUPPORTED_ELEMENT`, `PLUTOSVG_EXTERNAL_REF`, `PLUTOSVG_CURRENT_COLOR`, `PLUTOSVG_EMPTY_RENDER`
+| Group | Codes |
+|---|---|
+| Metadata and structure | `MISSING_META`, `EMPTY_META`, `INVALID_ACTIVE_ALT`, `NO_SCHEMES`, `INI_PARSE_ERROR`, `DEPRECATED_GLYPH_NAME` |
+| INI traps | `SPELLING_RECOLOR_US`, `SPELLING_COLOUR_UK`, `QUOTED_SEPARATOR`, `HEX_HASH_PREFIX`, `HEX_FORMAT`, `ALPHA_RANGE`, `ALPHA_TYPE`, `GRID_NAV_SINGLE_LINE`, `EXPLORE_GRID_BLANK` |
+| Contrast | `LOW_CONTRAST_FOCUS`, `MED_CONTRAST_FOCUS`, `LOW_CONTRAST_GRID_FOCUS`, `MED_CONTRAST_GRID_FOCUS` |
+| PlutoSVG | `PLUTOSVG_XML_PARSE`, `PLUTOSVG_MISSING_VIEWBOX`, `PLUTOSVG_UNSUPPORTED_ELEMENT`, `PLUTOSVG_EXTERNAL_REF`, `PLUTOSVG_CURRENT_COLOR`, `PLUTOSVG_EMPTY_RENDER` |
 
 ## Development
 
@@ -58,12 +61,9 @@ ruff check src tests
 mypy src
 ```
 
-## Ecosystem
+## Related projects
 
-Part of a small muOS developer toolkit:
-- `muos-theme-lint`: static theme & PlutoSVG glyph validator before installation.
-- [`muos-device-lab`](https://github.com/websanya/muos-device-lab): automated real-hardware E2E QA on the handheld.
-- [`muos-observer`](https://github.com/websanya/muos-observer): runtime telemetry, Battery Lab, and playtime monitoring.
+After linting a theme, use [muos-device-lab](https://github.com/websanya/muos-device-lab) to check it on a handheld. For runtime telemetry and sleep battery tracking, see [muos-observer](https://websanya.github.io/muos-observer/). For a theme built and checked with both tools, see [NeoRetro for muOS](https://websanya.github.io/muos-neoretro/). All active projects are indexed at [websanya.github.io](https://websanya.github.io/).
 
 ## License
 
