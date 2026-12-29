@@ -1,5 +1,10 @@
 # muos-theme-lint
 
+[![CI](https://github.com/websanya/muos-theme-lint/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/websanya/muos-theme-lint/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/websanya/muos-theme-lint)](https://github.com/websanya/muos-theme-lint/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB)](pyproject.toml)
+
 Static theme validator and PlutoSVG glyph compatibility linter for muOS themes, shipped as a zero-dependency Python CLI and reusable GitHub Action.
 
 ## Why
@@ -64,6 +69,10 @@ mypy src
 ## Related projects
 
 After linting a theme, use [muos-device-lab](https://github.com/websanya/muos-device-lab) to check it on a handheld. For runtime telemetry and sleep battery tracking, see [muos-observer](https://websanya.github.io/muos-observer/). For a theme built and checked with both tools, see [NeoRetro for muOS](https://websanya.github.io/muos-neoretro/). All active projects are indexed at [websanya.github.io](https://websanya.github.io/).
+
+---
+
+[Support muos-theme-lint on Boosty](https://boosty.to/websanya)
 
 ## License
 
