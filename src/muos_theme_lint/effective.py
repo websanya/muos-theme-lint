@@ -18,6 +18,7 @@ _METADATA = {"$schema", "name", "version", "author", "description", "metadata"}
 _DIMENSION = re.compile(r"^\d+x\d+$")
 _AMBIGUOUS = object()
 _HEX = re.compile(r"^(?:#|0[xX])?([0-9a-fA-F]{1,8})$")
+_MODULE_NAME = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 
 
 def _flatten(node: dict[str, Any], prefix: str = "", depth: int = 0) -> list[tuple[str, int, Any]]:
@@ -108,6 +109,9 @@ def inspect_document(doc: dict[str, Any], path: str, report: LintReport) -> None
                 report.add(Finding("warning", "JSON_UNCHECKED", "modules must be an object", path))
                 continue
             for name, module in value.items():
+                if not _MODULE_NAME.fullmatch(name):
+                    report.add(Finding("warning", "JSON_UNCHECKED", f"invalid module name {name!r}", path))
+                    continue
                 if not isinstance(module, dict):
                     report.add(Finding("warning", "JSON_UNCHECKED", f"module {name!r} must be an object", path))
                     continue
@@ -174,7 +178,7 @@ def check_effective(
     documents: dict[Path, dict[str, Any]],
     ini_contents: dict[Path, dict[tuple[str, str], str]],
     report: LintReport,
-) -> None:
+) -> set[Path]:
     from .rules import (
         _check_alpha_values,
         _check_contrast,
@@ -185,7 +189,7 @@ def check_effective(
     )
 
     if not documents:
-        return
+        return set()
     ini = {path: ini_contents.get(path, {}) for path in ini_files}
     modules = {"", "muxplore"}
     dimensions = {""}
@@ -214,9 +218,12 @@ def check_effective(
     for doc in documents.values():
         module_data = doc.get("modules")
         if isinstance(module_data, dict):
-            modules.update(module_data)
+            modules.update(
+                name for name in module_data if isinstance(name, str) and _MODULE_NAME.fullmatch(name)
+            )
 
     reported: set[tuple[str, str, str]] = set()
+    applied_ini: set[Path] = set()
     document_cache: dict[tuple[Path, str], dict[tuple[str, str], Any]] = {}
 
     def emit(findings: LintReport, context: str) -> None:
@@ -259,6 +266,7 @@ def check_effective(
 
         def apply_ini(path: Path | None) -> None:
             if path is not None:
+                applied_ini.add(path)
                 for key, value in ini[path].items():
                     state[key] = (value, _relative(path, theme))
 
@@ -324,8 +332,8 @@ def check_effective(
                                     or list(alt_path.glob("Folder/grid/default.*")))
                 if not alt_has_grid:
                     _check_explore_grid_blank(sections["grid"], theme, "effective scheme", local)
-        if "counter" in parser:
-            _check_counter_separator(parser["counter"], "effective scheme", local)
+        for name in parser.sections():
+            _check_counter_separator(parser[name], "effective scheme", local)
         for section in ("list", "grid"):
             if section in parser:
                 _check_contrast(parser[section], section, "effective scheme", local)
@@ -333,8 +341,9 @@ def check_effective(
 
     if len(dimensions) * len(alternates) * len(modules) > 4096:
         report.add(Finding("warning", "JSON_UNCHECKED", "too many effective scheme combinations", ""))
-        return
+        return set()
     for dim in sorted(dimensions):
         for alternate in sorted(alternates):
             for module in sorted(modules):
                 evaluate(dim, alternate, module)
+    return applied_ini

@@ -451,3 +451,74 @@ def test_partial_splash_name_and_contents_must_both_match(tmp_path: Path) -> Non
     assert any(f.code == "JSON_UNCHECKED" and f.path == "alternate/Other.json" for f in report.warnings)
     assert any(f.code == "JSON_UNCHECKED" and f.path == "alternate/Dark_bootlogo.json" for f in report.warnings)
     assert report.exit_code(strict=True) == 1
+
+
+def test_combination_overflow_keeps_ini_semantic_checks(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text(
+        "[background]\nBACKGROUND = #10141C\nBACKGROUND_ALPHA = 999\n"
+        "[list]\nLIST_FOCUS_IMAGE_RECOLOR = FFFFFF\n", encoding="utf-8"
+    )
+    modules: dict[str, dict[str, object]] = {f"mux{index}": {} for index in range(4100)}
+    (tmp_path / "theme.json").write_text(json.dumps({"modules": modules}), encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    codes = [f.code for f in report.errors]
+    assert codes.count("ALPHA_RANGE") == 1
+    assert codes.count("HEX_HASH_PREFIX") == 1
+    assert codes.count("SPELLING_RECOLOR_US") == 1
+    assert any(f.code == "JSON_UNCHECKED" and "combinations" in f.message for f in report.warnings)
+
+
+def test_active_txt_accepts_single_alternate_prefix(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    (alternate / "Dark.ini").write_text("[header]\nHEADER_HEIGHT = 40\n", encoding="utf-8")
+    active = tmp_path / "active.txt"
+    for target in ("Dark", "Dark.ini", "alternate/Dark.ini"):
+        active.write_text(target, encoding="utf-8")
+        assert validate_theme(tmp_path, raster=False).ok, target
+    for target in ("alternate/../Dark", "alternate/../outside.ini", "alternate/alternate/Dark.ini"):
+        active.write_text(target, encoding="utf-8")
+        report = validate_theme(tmp_path, raster=False)
+        assert any(f.code == "INVALID_ACTIVE_ALT" for f in report.errors), target
+
+
+def test_invalid_module_name_is_unchecked_and_escaped(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    name = "bad\n::error::injected"
+    (tmp_path / "theme.json").write_text(json.dumps({"modules": {name: {}}}), encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_UNCHECKED" and "invalid module name" in f.message for f in report.warnings)
+    assert all("\n" not in f.message for f in report.errors + report.warnings)
+    assert main(["validate", str(tmp_path), "--no-raster"]) == 0
+    assert "\n::error::injected" not in capsys.readouterr().out
+
+
+def test_dual_firmware_keys_are_not_reported_as_ignored(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text(
+        "[font]\nFONT_HEADER_TEXT_PAD_TOP = 1\nFONT_HEADER_PAD_TOP = 1\n", encoding="utf-8"
+    )
+    report = validate_theme(tmp_path, raster=False)
+    assert not any(f.code == "SUPERNOVA_IGNORED_KEY" for f in report.warnings)
+
+
+def test_quoted_separator_with_theme_json_is_reported_once(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text('[misc]\nCOUNTER_TEXT_SEPARATOR = "/"\n', encoding="utf-8")
+    (tmp_path / "theme.json").write_text('{"scheme":{"header":{"height":40}}}', encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    assert [f.code for f in report.errors].count("QUOTED_SEPARATOR") == 1
+
+
+def test_unapplied_alternate_ini_still_runs_semantic_checks(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").unlink()
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    (alternate / "Dark.ini").write_text("[background]\nBACKGROUND_ALPHA = 999\n", encoding="utf-8")
+    (alternate / "Other.json").write_text('{"metadata":{}}', encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_UNCHECKED" and "no loaded base scheme" in f.message for f in report.warnings)
+    assert any(f.code == "ALPHA_RANGE" and f.path == "alternate/Dark.ini" for f in report.errors)

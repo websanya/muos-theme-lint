@@ -168,18 +168,20 @@ def _check_metadata(theme: Path, report: LintReport) -> None:
 
 def _resolve_active_target(theme: Path, target: str) -> Path | None:
     theme_root = theme.resolve()
-    if target in (".", "..") or "/" in target or "\\" in target:
+    clean = target[len("alternate/"):] if target.startswith("alternate/") else target
+    if clean in ("", ".", "..") or "/" in clean or "\\" in clean:
         return None
     candidates: list[Path] = []
-    if target.endswith(SCHEME_SUFFIXES):
-        candidates.append(theme / target)
+    if clean.endswith(SCHEME_SUFFIXES):
+        candidates.append(theme / "alternate" / clean)
+        candidates.append(theme / clean)
     else:
-        candidates.append(theme / "alternate" / f"{target}.json")
-        candidates.append(theme / "alternate" / target)
-        candidates.extend(_json_scheme_files(theme / "alternate" / target)[0])
-        candidates.append(theme / "alternate" / f"{target}.ini")
-        candidates.append(theme / "alternate" / f"{target}.muxalt")
-        candidates.append(theme / f"{target}.ini")
+        candidates.append(theme / "alternate" / f"{clean}.json")
+        candidates.append(theme / "alternate" / clean)
+        candidates.extend(_json_scheme_files(theme / "alternate" / clean)[0])
+        candidates.append(theme / "alternate" / f"{clean}.ini")
+        candidates.append(theme / "alternate" / f"{clean}.muxalt")
+        candidates.append(theme / f"{clean}.ini")
     for candidate in candidates:
         try:
             resolved = candidate.resolve()
@@ -435,7 +437,7 @@ def _check_supernova_ignored_keys(section: str, items: dict[str, str], rel: str,
         "dialogue": {"DIALOGUE_RADIUS_BUTTON": "DIALOGUE_RADIUS_SELECTED"},
     }
     for key, replacement in replacements.get(section, {}).items():
-        if key in items:
+        if key in items and replacement not in items:
             report.add(Finding(
                 "warning", "SUPERNOVA_IGNORED_KEY",
                 f"[{section}] {key} is ignored on Supernova; use {replacement}", rel,
@@ -594,6 +596,7 @@ def lint_scheme_file(
     report: LintReport,
     *,
     semantic: bool = True,
+    semantic_only: bool = False,
     parsed: dict[Path, dict[tuple[str, str], str]] | None = None,
 ) -> None:
     """Parse and run every INI-level check on one scheme file."""
@@ -632,12 +635,13 @@ def lint_scheme_file(
         section = parser[name]
         items = _section_items(section)
         lowered = name.strip().lower()
-        _check_scheme_spelling(items, rel, report)
-        _check_color_values(items, rel, report)
+        if not semantic_only:
+            _check_scheme_spelling(items, rel, report)
+            _check_color_values(items, rel, report)
+            _check_supernova_ignored_keys(lowered, items, rel, report)
         if semantic:
             _check_alpha_values(items, rel, report)
-        _check_supernova_ignored_keys(lowered, items, rel, report)
-        _check_counter_separator(section, rel, report)
+            _check_counter_separator(section, rel, report)
         if semantic and lowered == "grid":
             _check_grid_navigation(section, rel, report)
             if path.name.lower() == "muxplore.ini":
@@ -732,7 +736,11 @@ def validate_theme(
     ini_contents: dict[Path, dict[tuple[str, str], str]] = {}
     for path in scheme_files:
         lint_scheme_file(path, theme, report, semantic=not documents, parsed=ini_contents)
-    check_effective(theme, scheme_files, documents, ini_contents, report)
+    applied = check_effective(theme, scheme_files, documents, ini_contents, report)
+    if documents:
+        for path, values in ini_contents.items():
+            if values and path not in applied:
+                lint_scheme_file(path, theme, report, semantic_only=True)
     for path, document in documents.items():
         if path.name != "theme.json" or not _RES_DIR_RE.fullmatch(path.parent.name):
             continue
