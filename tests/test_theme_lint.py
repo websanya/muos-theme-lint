@@ -13,6 +13,24 @@ from muos_theme_lint import (
 from muos_theme_lint.cli import main
 
 
+def test_supernova_ignored_keys(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    fixtures = Path(__file__).parent / "fixtures"
+    scheme = tmp_path / "scheme" / "global.ini"
+    scheme.write_text((fixtures / "supernova-keys-good.ini").read_text(), encoding="utf-8")
+    assert validate_theme(tmp_path, raster=False).warnings == []
+
+    scheme.write_text((fixtures / "supernova-keys-bad.ini").read_text(), encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    assert report.ok
+    assert len(report.warnings) == 6
+    assert all(f.code == "SUPERNOVA_IGNORED_KEY" for f in report.warnings)
+    messages = "\n".join(f.message for f in report.warnings)
+    for key in ("FONT_HEADER_PAD_TOP", "FONT_HEADER_PAD_BOTTOM", "FONT_FOOTER_PAD_TOP",
+                "FONT_FOOTER_PAD_BOTTOM", "DIALOGUE_RADIUS_SELECTED", "alpha"):
+        assert key in messages
+
+
 def _write_minimal_valid_theme(root: Path) -> None:
     (root / "name.txt").write_text("Demo Theme\n", encoding="utf-8")
     (root / "version.txt").write_text("1.0.0\n", encoding="utf-8")
@@ -148,3 +166,288 @@ def test_v011_regressions_symlink_and_uppercase_href(tmp_path: Path) -> None:
     report = validate_theme(tmp_path, raster=False)
     assert any(f.code == "UNSAFE_SYMLINK" for f in report.errors)
 
+
+
+def test_json_schemes_and_alternatives(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text('{"modules":{"muxlaunch":{"scheme":{"background":{"BACKGROUND_ALPHA":255}}}}}')
+    alternate = tmp_path / "alternate" / "Dark" / "640x480"
+    alternate.mkdir(parents=True)
+    (alternate / "theme.json").write_text('{"scheme":{"header":{"background":"#fff"}}}')
+    (tmp_path / "active.txt").write_text("Dark")
+    report = validate_theme(tmp_path, raster=False)
+    assert report.ok
+    assert report.stats["ini_scheme_files"] == 1
+    assert report.stats["json_scheme_files"] == 2
+    assert not report.warnings
+    assert main(["validate", str(tmp_path), "--no-raster", "--strict"]) == 0
+    assert "RESULT: PASSED" in capsys.readouterr().out
+    (alternate / "theme.json").write_text('{"scheme":{"header":{"background_alpha":999}}}')
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "ALPHA_RANGE" for f in report.errors)
+    assert not report.warnings
+    (alternate / "theme.json").write_text('{invalid')
+    assert any(f.code == "JSON_PARSE" for f in validate_theme(tmp_path, raster=False).errors)
+
+
+def test_json_active_security_and_strict(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    (alternate / "Dark.json").write_text('{"scheme":{"background":{"alpha":255}}}')
+    (tmp_path / "active.txt").write_text("Dark")
+    assert main(["validate", str(tmp_path), "--no-raster", "--strict", "--format", "json"]) == 0
+    assert json.loads(capsys.readouterr().out)["stats"]["json_scheme_files"] == 1
+    (tmp_path / "active.txt").write_text("../Dark")
+    assert any(f.code == "INVALID_ACTIVE_ALT" for f in validate_theme(tmp_path, raster=False).errors)
+    (tmp_path / "active.txt").write_text("Missing")
+    assert any(f.code == "INVALID_ACTIVE_ALT" for f in validate_theme(tmp_path, raster=False).errors)
+
+
+def test_json_alpha_fixtures_and_splash(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    fixtures = Path(__file__).parent / "fixtures"
+    theme_json = tmp_path / "theme.json"
+    theme_json.write_text((fixtures / "supernova-json-good.json").read_text())
+    report = validate_theme(tmp_path, raster=False)
+    assert report.ok and not report.warnings
+    theme_json.write_text((fixtures / "supernova-json-bad.json").read_text())
+    assert any(f.code == "ALPHA_RANGE" for f in validate_theme(tmp_path, raster=False).errors)
+    theme_json.write_text((fixtures / "supernova-json-good.json").read_text())
+    alt = tmp_path / "alternate"
+    alt.mkdir()
+    splash = alt / "Dark_bootlogo.json"
+    splash.write_text(json.dumps({
+        "background_colour": "000000", "background_gradient_colour": "111111",
+        "png_recolour": "ffffff", "png_recolour_alpha": 0,
+    }))
+    assert validate_theme(tmp_path, raster=False).stats["json_scheme_files"] == 1
+    splash.write_text('{"scheme":{"header":{"background":"#fff"}}}')
+    assert validate_theme(tmp_path, raster=False).stats["json_scheme_files"] == 2
+
+
+def test_effective_json_ini_alternatives_and_resolution(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text(
+        "[list]\nLIST_FOCUS_TEXT = FFFFFF\n[list_other]\nIGNORE = 1\n"
+        "[grid]\nROW_COUNT = 1\nCOLUMN_COUNT = 3\n", encoding="utf-8"
+    )
+    (tmp_path / "theme.json").write_text(json.dumps({
+        "scheme": {"list": {"focus_background": "#000000"}, "grid": {"navigation_type": 0}},
+    }))
+    alt = tmp_path / "alternate"
+    alt.mkdir()
+    (alt / "Dark.json").write_text(json.dumps({"scheme": {"grid": {"navigation_type": 4}}}))
+    (alt / "Meta.json").write_text('{"metadata":{"name":"Metadata"}}')
+    resolution = alt / "Dark" / "640x480"
+    resolution.mkdir(parents=True)
+    (resolution / "theme.json").write_text(json.dumps({"scheme": {"grid": {"navigation_type": 0}}}))
+    report = validate_theme(tmp_path, raster=False)
+    errors = [f for f in report.errors if f.code == "GRID_NAV_SINGLE_LINE"]
+    assert len(errors) == 1
+    assert "alternate=Dark" in errors[0].message and "resolution=root" in errors[0].message
+    assert not any(f.code == "LOW_CONTRAST_FOCUS" for f in report.errors)
+    (alt / "Dark.json").write_text(json.dumps({"scheme": {"list": {"focus_text": "#000000"}}}))
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "LOW_CONTRAST_FOCUS" and "alternate=Dark" in f.message for f in report.errors)
+    assert not any("alternate=Meta" in f.message for f in report.errors)
+
+
+def test_json_key_precedence_and_unknown_settings(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    scheme = {"grid": {"ROW_COUNT": 1, "row_count": 2, "column_count": 3, "navigation_type": 4}}
+    (tmp_path / "theme.json").write_text(json.dumps({"scheme": scheme}))
+    assert any(f.code == "GRID_NAV_SINGLE_LINE" for f in validate_theme(tmp_path, raster=False).errors)
+    scheme["grid"] = {"row_count": 2, "row": {"count": 1}, "column_count": 3, "navigation_type": 4}
+    (tmp_path / "theme.json").write_text(json.dumps({"scheme": scheme}))
+    assert not any(f.code == "GRID_NAV_SINGLE_LINE" for f in validate_theme(tmp_path, raster=False).errors)
+    scheme["grid"]["not_a_key"] = 1
+    (tmp_path / "theme.json").write_text(json.dumps({"scheme": scheme}))
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_UNCHECKED" for f in report.warnings)
+    assert report.exit_code(strict=True) == 1
+
+
+def test_json_invalid_resolution_does_not_fall_back(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text('{"scheme":{"grid":{"navigation_type":4,"row_count":1}}}')
+    resolution = tmp_path / "640x480"
+    resolution.mkdir()
+    (resolution / "theme.json").write_text('{bad json')
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_PARSE" for f in report.errors)
+    assert all("resolution=640x480" not in f.message for f in report.errors if f.code == "GRID_NAV_SINGLE_LINE")
+
+
+def test_effective_json_paired_fixtures_and_input_unchanged(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text(
+        "[grid]\nROW_COUNT=1\nCOLUMN_COUNT=2\n[list]\nLIST_FOCUS_TEXT=FFFFFF\n"
+    )
+    fixtures = Path(__file__).parent / "fixtures"
+    scheme = tmp_path / "theme.json"
+    for suffix in ("good", "bad"):
+        source = (fixtures / f"effective-json-{suffix}.json").read_bytes()
+        scheme.write_bytes(source)
+        report = validate_theme(tmp_path, raster=False)
+        codes = {f.code for f in report.errors}
+        assert ("GRID_NAV_SINGLE_LINE" in codes) == (suffix == "bad")
+        assert ("LOW_CONTRAST_FOCUS" in codes) == (suffix == "bad")
+        assert scheme.read_bytes() == source
+
+
+def test_json_duplicate_and_ambiguous_key_fail_closed(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    path = tmp_path / "theme.json"
+    path.write_text('{"scheme":{},"scheme":{}}')
+    assert any(f.code == "JSON_PARSE" for f in validate_theme(tmp_path, raster=False).errors)
+    path.write_text(json.dumps({"scheme": {"grid": {
+        "cell_focus": {"text_alpha": 0}, "cell": {"focus_text_alpha": 255},
+    }}}))
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_AMBIGUOUS" for f in report.warnings)
+    assert report.exit_code(strict=True) == 1
+
+
+def test_active_alternate_assets_and_symlink_are_safe(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    alt = tmp_path / "alternate" / "Assets"
+    alt.mkdir(parents=True)
+    (tmp_path / "active.txt").write_text("Assets")
+    report = validate_theme(tmp_path, raster=False)
+    assert not any(f.code == "INVALID_ACTIVE_ALT" for f in report.errors)
+    (tmp_path / "active.txt").unlink()
+    external = tmp_path.parent / "outside-active.txt"
+    external.write_text("Assets")
+    (tmp_path / "active.txt").symlink_to(external)
+    assert any(f.code == "UNSAFE_SYMLINK" for f in validate_theme(tmp_path, raster=False).errors)
+
+
+def test_json_unchecked_and_archive_fail_strict(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text('{"scheme":{"header":{"unknown_property":1}}}')
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    (alternate / "Dark.muxalt").write_bytes(b"not inspected")
+    result = main(["validate", str(tmp_path), "--format", "json", "--no-raster", "--strict"])
+    payload = json.loads(capsys.readouterr().out)
+    assert result == 1
+    assert {f["code"] for f in payload["warnings"]} >= {"JSON_UNCHECKED", "ARCHIVE_UNCHECKED"}
+
+
+def test_json_replaces_ini_semantics_and_metadata_does_not_hide_errors(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "scheme" / "global.ini").write_text(
+        "[list]\nLIST_FOCUS_TEXT = FFFFFF\nLIST_FOCUS_BACKGROUND = FFFFFF\n"
+        "[background]\nBACKGROUND_ALPHA = 999\n"
+    )
+    path = tmp_path / "theme.json"
+    path.write_text(json.dumps({"scheme": {
+        "list": {"focus_background": "#000000"}, "background": {"alpha": 255},
+    }}))
+    report = validate_theme(tmp_path, raster=False)
+    assert not any(f.code in {"LOW_CONTRAST_FOCUS", "ALPHA_RANGE"} for f in report.errors)
+    path.write_text('{"metadata":{"name":"Only metadata"}}')
+    report = validate_theme(tmp_path, raster=False)
+    assert {"LOW_CONTRAST_FOCUS", "ALPHA_RANGE"} <= {f.code for f in report.errors}
+
+
+def test_metadata_only_resolution_shadows_root(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text('{"scheme":{"header":{"height":40}}}')
+    resolution = tmp_path / "640x480"
+    resolution.mkdir()
+    (resolution / "theme.json").write_text('{"metadata":{"name":"Metadata"}}')
+    report = validate_theme(tmp_path, raster=False)
+    assert any(f.code == "JSON_SHADOWED" for f in report.warnings)
+    assert report.exit_code(strict=True) == 1
+
+
+def test_theme_with_symlinked_parent_path(tmp_path: Path) -> None:
+    actual = tmp_path / "actual"
+    actual.mkdir()
+    root = actual / "theme"
+    root.mkdir()
+    _write_minimal_valid_theme(root)
+    alias = tmp_path / "alias"
+    alias.symlink_to(actual, target_is_directory=True)
+    report = validate_theme(alias / "theme", raster=False)
+    assert report.ok
+    assert not any(f.code == "UNSAFE_SYMLINK" for f in report.errors)
+
+
+def test_alternate_all_forms_layer_in_frontend_order(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text(json.dumps({"scheme": {
+        "grid": {"navigation_type": 0, "row_count": 1, "column_count": 3},
+    }}))
+    alt = tmp_path / "alternate"
+    alt.mkdir()
+    (alt / "Dark.ini").write_text("[grid]\nNAVIGATION_TYPE=4\n")
+    (alt / "Dark.json").write_text('{"scheme":{"grid":{"navigation_type":0}}}')
+    folder = alt / "Dark"
+    (folder / "scheme").mkdir(parents=True)
+    (folder / "scheme" / "default.ini").write_text("[grid]\nNAVIGATION_TYPE=4\n")
+    (folder / "theme.json").write_text('{"scheme":{"grid":{"navigation_type":4}}}')
+    resolution = folder / "640x480"
+    resolution.mkdir()
+    (resolution / "theme.json").write_text('{"scheme":{"grid":{"navigation_type":0}}}')
+    report = validate_theme(tmp_path, raster=False)
+    errors = [f for f in report.errors if f.code == "GRID_NAV_SINGLE_LINE"]
+    assert errors and any("resolution=root, alternate=Dark" in f.message for f in errors)
+    assert not any("resolution=640x480, alternate=Dark" in f.message for f in errors)
+    (folder / "theme.json").write_text('{"scheme":{"grid":{"navigation_type":0}}}')
+    (resolution / "theme.json").write_text('{"scheme":{"grid":{"navigation_type":4}}}')
+    errors = [f for f in validate_theme(tmp_path, raster=False).errors if f.code == "GRID_NAV_SINGLE_LINE"]
+    assert any("resolution=640x480, alternate=Dark" in f.message for f in errors)
+
+
+def test_read_only_theme_remains_unchanged(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    (tmp_path / "theme.json").write_text('{"scheme":{"header":{"height":40}}}')
+    files = [p for p in tmp_path.rglob("*") if p.is_file()]
+    directories = [p for p in tmp_path.rglob("*") if p.is_dir()] + [tmp_path]
+    before = {p: p.read_bytes() for p in files}
+    try:
+        for path in files:
+            path.chmod(0o444)
+        for path in directories:
+            path.chmod(0o555)
+        assert validate_theme(tmp_path, raster=False).ok
+        assert {p: p.read_bytes() for p in files} == before
+    finally:
+        for path in directories:
+            path.chmod(0o755)
+        for path in files:
+            path.chmod(0o644)
+
+
+@pytest.mark.parametrize("field", [
+    "background_colour", "background_gradient_colour", "png_recolour", "png_recolour_alpha",
+])
+def test_partial_theme_lab_splash_is_not_a_scheme(tmp_path: Path, field: str) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    value = 128 if field == "png_recolour_alpha" else "100912"
+    for path in (tmp_path / "bootlogo.json", alternate / "Dark_bootlogo.json"):
+        path.write_text(json.dumps({field: value}), encoding="utf-8")
+    report = validate_theme(tmp_path, raster=False)
+    assert report.exit_code(strict=True) == 0
+    assert report.stats["splash_json_files"] == 2
+    assert report.stats["json_scheme_files"] == 0
+
+
+def test_partial_splash_name_and_contents_must_both_match(tmp_path: Path) -> None:
+    _write_minimal_valid_theme(tmp_path)
+    alternate = tmp_path / "alternate"
+    alternate.mkdir()
+    (alternate / "Dark_bootlogo.json").write_text('{"png_recolour":"FFFFFF","extra":1}')
+    (alternate / "Other.json").write_text('{"png_recolour":"FFFFFF"}')
+    (tmp_path / "bootlogo.json").write_text('{"scheme":{"header":{"height":40}}}')
+    report = validate_theme(tmp_path, raster=False)
+    assert report.stats["splash_json_files"] == 0
+    assert any(f.code == "JSON_UNCHECKED" and f.path == "bootlogo.json" for f in report.warnings)
+    assert any(f.code == "JSON_UNCHECKED" and f.path == "alternate/Other.json" for f in report.warnings)
+    assert any(f.code == "JSON_UNCHECKED" and f.path == "alternate/Dark_bootlogo.json" for f in report.warnings)
+    assert report.exit_code(strict=True) == 1

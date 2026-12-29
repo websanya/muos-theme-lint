@@ -33,6 +33,10 @@ Render SVG glyph previews (requires `rsvg-convert` or `plutosvg` on `PATH`).
 muos-theme-lint render ./my-theme/glyph --out ./previews --size 48
 ```
 
+Supernova JSON schemes are checked together with INI layers for each discovered resolution, screen and alternative. The linter follows the frontend's file and key precedence and checks effective alpha, grid navigation, focus contrast and hidden Explore labels. It accepts JSON colour syntax such as `#RRGGBB`. INI-specific spelling and colour rules remain unchanged.
+
+Unknown or ambiguous JSON settings and combinations that cannot be evaluated produce warnings, which fail in strict mode. Packaged `.muxalt` contents, device overrides, Custom Colours and JSON layout or style data are not evaluated. The JSON field inventory comes from the Supernova frontend; it is not an official JSON schema.
+
 ## GitHub Action
 
 ```yaml

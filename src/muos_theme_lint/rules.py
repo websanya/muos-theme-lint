@@ -1,8 +1,8 @@
 """Generic muOS theme validator.
 
 Validates the theme directory layout, metadata files, active-scheme pointer,
-INI scheme files (parse errors, COLOR/COLOUR spelling traps, hex colour
-format, alpha bounds, grid navigation bug, WCAG focus contrast, blank
+INI and JSON scheme files (parse errors, INI spelling and colour traps,
+alpha bounds, grid navigation bug, WCAG focus contrast, blank
 explore-grid glyphs) and runs :mod:`muos_theme_lint.plutosvg` over every
 ``*.svg``.
 
@@ -14,9 +14,12 @@ alias is absent the check is skipped rather than guessed.
 from __future__ import annotations
 
 import configparser
+import json
+import os
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 from . import plutosvg
 from .models import Finding, LintReport
@@ -165,10 +168,15 @@ def _check_metadata(theme: Path, report: LintReport) -> None:
 
 def _resolve_active_target(theme: Path, target: str) -> Path | None:
     theme_root = theme.resolve()
+    if target in (".", "..") or "/" in target or "\\" in target:
+        return None
     candidates: list[Path] = []
     if target.endswith(SCHEME_SUFFIXES):
         candidates.append(theme / target)
     else:
+        candidates.append(theme / "alternate" / f"{target}.json")
+        candidates.append(theme / "alternate" / target)
+        candidates.extend(_json_scheme_files(theme / "alternate" / target)[0])
         candidates.append(theme / "alternate" / f"{target}.ini")
         candidates.append(theme / "alternate" / f"{target}.muxalt")
         candidates.append(theme / f"{target}.ini")
@@ -178,13 +186,19 @@ def _resolve_active_target(theme: Path, target: str) -> Path | None:
             resolved.relative_to(theme_root)
         except (OSError, ValueError):
             continue
-        if resolved.is_file():
+        if resolved.is_file() and _is_safe_theme_file(candidate, theme_root):
+            return resolved
+        if (candidate.is_dir() and not candidate.is_symlink()
+                and not (theme / "alternate").is_symlink()):
             return resolved
     return None
 
 
 def _check_active(theme: Path, report: LintReport) -> None:
     path = theme / "active.txt"
+    if path.is_symlink():
+        report.add(Finding("error", "UNSAFE_SYMLINK", "symlink active.txt skipped", "active.txt"))
+        return
     if not path.is_file():
         return
     try:
@@ -200,7 +214,7 @@ def _check_active(theme: Path, report: LintReport) -> None:
             Finding(
                 "error",
                 "INVALID_ACTIVE_ALT",
-                f"active.txt references {target!r}, but alternate/{target}.ini or .muxalt does not exist",
+                f"active.txt references {target!r}, but alternate/{target}.json, .ini or .muxalt does not exist",
                 "active.txt",
             )
         )
@@ -223,7 +237,107 @@ def _scheme_files(theme: Path) -> tuple[list[Path], list[Path]]:
     for child in sorted(theme.iterdir()):
         if child.is_dir() and _RES_DIR_RE.match(child.name):
             base.extend(_collect(child / "scheme"))
-    return base, _collect(theme / "alternate")
+    alternate = theme / "alternate"
+    alt = _collect(alternate)
+    if alternate.is_dir() and not alternate.is_symlink():
+        for child in sorted(alternate.iterdir()):
+            if child.is_dir() and not child.is_symlink():
+                alt.extend(_collect(child / "scheme"))
+                for dimension in sorted(child.iterdir()):
+                    if dimension.is_dir() and not dimension.is_symlink() and _RES_DIR_RE.fullmatch(dimension.name):
+                        alt.extend(_collect(dimension / "scheme"))
+    return base, alt
+
+
+def _json_scheme_files(theme: Path) -> tuple[list[Path], list[Path]]:
+    """Discover theme JSON documents and named alternatives without following directories."""
+    def documents(base: Path) -> list[Path]:
+        found = [base / "theme.json"] if (base / "theme.json").exists() or (base / "theme.json").is_symlink() else []
+        if base.is_symlink() or not base.is_dir():
+            return found
+        for child in sorted(base.iterdir()):
+            if _RES_DIR_RE.fullmatch(child.name) and child.is_dir() and not child.is_symlink():
+                path = child / "theme.json"
+                if path.exists() or path.is_symlink():
+                    found.append(path)
+        return found
+
+    base_files = documents(theme)
+    for role in ("bootlogo", "reboot", "shutdown"):
+        path = theme / f"{role}.json"
+        if path.exists() or path.is_symlink():
+            base_files.append(path)
+    alternate = theme / "alternate"
+    alt_files: list[Path] = []
+    if alternate.is_dir() and not alternate.is_symlink():
+        for child in sorted(alternate.iterdir()):
+            if child.suffix.lower() == ".json" and (child.is_file() or child.is_symlink()):
+                alt_files.append(child)
+            elif child.is_dir() and not child.is_symlink():
+                alt_files.extend(documents(child))
+    return base_files, alt_files
+
+
+def _check_json_directory_symlinks(theme: Path, report: LintReport) -> None:
+    candidates = [child for child in theme.iterdir() if _RES_DIR_RE.fullmatch(child.name)]
+    alternate = theme / "alternate"
+    if alternate.is_symlink():
+        candidates.append(alternate)
+    elif alternate.is_dir():
+        for child in alternate.iterdir():
+            if child.is_symlink() and child.suffix.lower() not in {".json", ".ini", ".muxalt"}:
+                candidates.append(child)
+            elif child.is_dir() and not child.is_symlink():
+                candidates.extend(part for part in child.iterdir() if _RES_DIR_RE.fullmatch(part.name))
+    for candidate in candidates:
+        if candidate.is_symlink():
+            report.add(Finding("error", "UNSAFE_SYMLINK", "symlink directory skipped", _relative(candidate, theme)))
+
+
+def _json_unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _lint_json_scheme(path: Path, theme: Path, report: LintReport) -> tuple[bool, dict[str, Any] | None]:
+    rel = _relative(path, theme)
+    if not _is_safe_theme_file(path, theme.resolve()):
+        report.add(Finding("error", "UNSAFE_SYMLINK", "symlink or path outside theme root skipped", rel))
+        return True, None
+    try:
+        if path.stat().st_size > _MAX_INI_BYTES:
+            raise ValueError("file exceeds size limit")
+        with path.open("rb") as stream:
+            raw = stream.read(_MAX_INI_BYTES + 1)
+        if len(raw) > _MAX_INI_BYTES:
+            raise ValueError("file exceeds size limit")
+        data = json.loads(
+            raw.decode("utf-8-sig"), object_pairs_hook=_json_unique_object,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(value))
+        )
+        if not isinstance(data, dict):
+            raise ValueError("root must be an object")
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
+        report.add(Finding("error", "JSON_PARSE", f"cannot parse theme JSON: {type(exc).__name__}", rel))
+        return True, None
+    splash_keys = {"background_colour", "background_gradient_colour", "png_recolour", "png_recolour_alpha"}
+    splash_suffixes = ("_bootlogo", "_charge", "_load", "_reboot", "_reset", "_shutdown")
+    alt_splash = path.parent.name == "alternate" and path.stem.lower().endswith(splash_suffixes)
+    root_splash = path.parent == theme and path.stem in {"bootlogo", "reboot", "shutdown"}
+    if (alt_splash or root_splash) and data and set(data) <= splash_keys:
+        return False, None
+    if root_splash:
+        report.add(Finding("warning", "JSON_UNCHECKED", "unrecognized splash JSON", rel))
+        return True, None
+
+    from .effective import inspect_document
+
+    inspect_document(data, rel, report)
+    return True, data
 
 
 def _check_scheme_spelling(items: dict[str, str], rel: str, report: LintReport) -> None:
@@ -309,6 +423,28 @@ def _check_alpha_values(items: dict[str, str], rel: str, report: LintReport) -> 
                     rel,
                 )
             )
+
+
+def _check_supernova_ignored_keys(section: str, items: dict[str, str], rel: str, report: LintReport) -> None:
+    replacements = {
+        "font": {
+            f"FONT_{area}_TEXT_PAD_{edge}": f"FONT_{area}_PAD_{edge}"
+            for area in ("HEADER", "FOOTER")
+            for edge in ("TOP", "BOTTOM")
+        },
+        "dialogue": {"DIALOGUE_RADIUS_BUTTON": "DIALOGUE_RADIUS_SELECTED"},
+    }
+    for key, replacement in replacements.get(section, {}).items():
+        if key in items:
+            report.add(Finding(
+                "warning", "SUPERNOVA_IGNORED_KEY",
+                f"[{section}] {key} is ignored on Supernova; use {replacement}", rel,
+            ))
+    if section == "counter" and "COUNTER_ENABLED" in items:
+        report.add(Finding(
+            "warning", "SUPERNOVA_IGNORED_KEY",
+            "[counter] COUNTER_ENABLED is ignored on Supernova; use alpha values to control visibility", rel,
+        ))
 
 
 def _check_counter_separator(section: configparser.SectionProxy, rel: str, report: LintReport) -> None:
@@ -437,17 +573,29 @@ def _check_explore_grid_blank(items: dict[str, str], theme: Path, rel: str, repo
 
 
 def _is_safe_theme_file(path: Path, theme_root: Path) -> bool:
-    if path.is_symlink():
-        return False
     try:
-        resolved = path.resolve()
+        absolute = Path(os.path.abspath(path))
+        anchor = next((parent for parent in absolute.parents if parent.resolve() == theme_root), None)
+        if anchor is None or anchor.is_symlink():
+            return False
+        relative = absolute.relative_to(anchor)
+        if any((anchor / Path(*relative.parts[:i])).is_symlink() for i in range(1, len(relative.parts) + 1)):
+            return False
+        resolved = absolute.resolve()
         resolved.relative_to(theme_root)
     except (OSError, ValueError):
         return False
     return resolved.is_file()
 
 
-def lint_scheme_file(path: Path, theme: Path, report: LintReport) -> None:
+def lint_scheme_file(
+    path: Path,
+    theme: Path,
+    report: LintReport,
+    *,
+    semantic: bool = True,
+    parsed: dict[Path, dict[tuple[str, str], str]] | None = None,
+) -> None:
     """Parse and run every INI-level check on one scheme file."""
     rel = _relative(path, theme)
     if not _is_safe_theme_file(path, theme.resolve()):
@@ -469,6 +617,12 @@ def lint_scheme_file(path: Path, theme: Path, report: LintReport) -> None:
         report.add(Finding("error", "INI_PARSE", f"cannot parse INI: {type(exc).__name__}", rel))
         return
 
+    if parsed is not None:
+        parsed[path] = {
+            (name.strip().lower(), key.upper()): value
+            for name in parser.sections() for key, value in parser[name].items()
+        }
+
     if not parser.sections():
         report.add(Finding("warning", "INI_EMPTY", "scheme file has no sections", rel))
         return
@@ -480,13 +634,15 @@ def lint_scheme_file(path: Path, theme: Path, report: LintReport) -> None:
         lowered = name.strip().lower()
         _check_scheme_spelling(items, rel, report)
         _check_color_values(items, rel, report)
-        _check_alpha_values(items, rel, report)
+        if semantic:
+            _check_alpha_values(items, rel, report)
+        _check_supernova_ignored_keys(lowered, items, rel, report)
         _check_counter_separator(section, rel, report)
-        if lowered == "grid":
+        if semantic and lowered == "grid":
             _check_grid_navigation(section, rel, report)
             if path.name.lower() == "muxplore.ini":
                 _check_explore_grid_blank(items, theme, rel, report)
-        if lowered in ("list", "grid"):
+        if semantic and lowered in ("list", "grid"):
             _check_contrast(section, name.strip(), rel, report)
 
 
@@ -558,16 +714,49 @@ def validate_theme(
 
     base_files, alt_files = _scheme_files(theme)
     scheme_files = base_files + alt_files
+
+    _check_json_directory_symlinks(theme, report)
+    json_base, json_alt = _json_scheme_files(theme)
+    from .effective import check_effective, has_scheme_settings
+
+    documents = {}
+    json_base_count = json_alt_count = 0
+    for path in json_base + json_alt:
+        is_scheme, document = _lint_json_scheme(path, theme, report)
+        if path in json_base:
+            json_base_count += int(is_scheme)
+        else:
+            json_alt_count += int(is_scheme)
+        if document is not None:
+            documents[path] = document
+    ini_contents: dict[Path, dict[tuple[str, str], str]] = {}
     for path in scheme_files:
-        lint_scheme_file(path, theme, report)
+        lint_scheme_file(path, theme, report, semantic=not documents, parsed=ini_contents)
+    check_effective(theme, scheme_files, documents, ini_contents, report)
+    for path, document in documents.items():
+        if path.name != "theme.json" or not _RES_DIR_RE.fullmatch(path.parent.name):
+            continue
+        root_json = path.parent.parent / "theme.json"
+        if root_json in documents and has_scheme_settings(documents[root_json]) and not has_scheme_settings(document):
+            report.add(Finding(
+                "warning", "JSON_SHADOWED", "resolution JSON replaces a root scheme without providing settings",
+                _relative(path, theme),
+            ))
+    base_has_ini = any(path.parent.name == "scheme" for path in base_files)
+    base_has_json = any(has_scheme_settings(documents[path]) for path in json_base if path in documents)
+    if not base_has_ini and not base_has_json:
+        report.add(Finding("warning", "NO_SCHEMES", "no base scheme settings found", ""))
 
     _check_deprecated_glyphs(theme, report)
     svg_count = _check_svgs(theme, report, raster_cache)
 
     report.stats = {
-        "scheme_files": len(scheme_files),
-        "base_scheme_files": len(base_files),
-        "alternate_scheme_files": len(alt_files),
+        "scheme_files": len(scheme_files) + json_base_count + json_alt_count,
+        "ini_scheme_files": len(scheme_files),
+        "json_scheme_files": json_base_count + json_alt_count,
+        "splash_json_files": len(json_base) + len(json_alt) - json_base_count - json_alt_count,
+        "base_scheme_files": len(base_files) + json_base_count,
+        "alternate_scheme_files": len(alt_files) + json_alt_count,
         "svg_files": svg_count,
         "raster_renders": raster_cache.renders if raster_cache else 0,
         "errors": len(report.errors),
