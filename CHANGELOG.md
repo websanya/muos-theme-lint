@@ -2,6 +2,18 @@
 
 All notable changes to `muos-theme-lint` are documented in this file.
 
+## [0.2.0], 2026-12-30
+
+### Added
+- Supernova 2612 effective INI + JSON scheme load-order validation across discovered resolutions, screens, and alternatives (#3).
+- Scoped `SUPERNOVA_IGNORED_KEY` warnings for ignored INI keys in 2612 (#3).
+- `JSON_SHADOWED` detection when a resolution JSON replaces a root scheme without providing settings (#3).
+- Recognition of partial Theme Lab splash JSON files reported as `splash_json_files` in stats (#3).
+- Paired good/bad fixtures for Supernova effective schemes, ignored keys, and splash metadata (#3).
+- Findings for `JSON_PARSE`, `JSON_VALUE`, `JSON_UNCHECKED`, `JSON_AMBIGUOUS`, `INI_AMBIGUOUS`, `ARCHIVE_UNCHECKED`, and `UNSAFE_SYMLINK`.
+- Support for `alternate/<file>` targets in `active.txt`, with path traversal rejection.
+- Fallback semantic checks for each INI file above 4096 effective scheme combinations.
+
 ## [0.1.1], 2026-12-14
 
 ### Fixed

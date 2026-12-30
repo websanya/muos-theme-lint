@@ -38,10 +38,14 @@ Render SVG glyph previews (requires `rsvg-convert` or `plutosvg` on `PATH`).
 muos-theme-lint render ./my-theme/glyph --out ./previews --size 48
 ```
 
+Supernova JSON schemes are checked together with INI layers for each discovered resolution, screen and alternative. The linter follows the frontend's file and key precedence and checks effective alpha, grid navigation, focus contrast and hidden Explore labels. It accepts JSON colour syntax such as `#RRGGBB`. INI-specific spelling and colour rules remain unchanged.
+
+Unknown or ambiguous JSON settings and combinations that cannot be evaluated produce warnings, which fail in strict mode. Packaged `.muxalt` contents, device overrides, Custom Colours and JSON layout or style data are not evaluated. The JSON field inventory comes from the Supernova frontend; it is not an official JSON schema. Partial Theme Lab splash JSON files are recognized by their key names, and their values are not evaluated as schemes.
+
 ## GitHub Action
 
 ```yaml
-- uses: websanya/muos-theme-lint@v0.1.0
+- uses: websanya/muos-theme-lint@v0.2.0
   with:
     theme-dir: ./build/my-theme
     resolution: 640x480
@@ -52,8 +56,9 @@ muos-theme-lint render ./my-theme/glyph --out ./previews --size 48
 
 | Group | Codes |
 |---|---|
-| Metadata and structure | `MISSING_META`, `EMPTY_META`, `INVALID_ACTIVE_ALT`, `NO_SCHEMES`, `INI_PARSE_ERROR`, `DEPRECATED_GLYPH_NAME` |
-| INI traps | `SPELLING_RECOLOR_US`, `SPELLING_COLOUR_UK`, `QUOTED_SEPARATOR`, `HEX_HASH_PREFIX`, `HEX_FORMAT`, `ALPHA_RANGE`, `ALPHA_TYPE`, `GRID_NAV_SINGLE_LINE`, `EXPLORE_GRID_BLANK` |
+| Metadata and structure | `MISSING_META`, `EMPTY_META`, `INVALID_ACTIVE_ALT`, `NO_SCHEMES`, `INI_PARSE`, `INI_EMPTY`, `DEPRECATED_GLYPH_NAME`, `UNSAFE_SYMLINK`, `ARCHIVE_UNCHECKED` |
+| INI traps | `SPELLING_RECOLOR_US`, `SPELLING_COLOUR_UK`, `QUOTED_SEPARATOR`, `HEX_HASH_PREFIX`, `HEX_FORMAT`, `ALPHA_RANGE`, `ALPHA_TYPE`, `GRID_NAV_SINGLE_LINE`, `EXPLORE_GRID_BLANK`, `INI_AMBIGUOUS` |
+| Supernova schemes | `SUPERNOVA_IGNORED_KEY`, `JSON_SHADOWED`, `JSON_PARSE`, `JSON_VALUE`, `JSON_UNCHECKED`, `JSON_AMBIGUOUS` |
 | Contrast | `LOW_CONTRAST_FOCUS`, `MED_CONTRAST_FOCUS`, `LOW_CONTRAST_GRID_FOCUS`, `MED_CONTRAST_GRID_FOCUS` |
 | PlutoSVG | `PLUTOSVG_XML_PARSE`, `PLUTOSVG_MISSING_VIEWBOX`, `PLUTOSVG_UNSUPPORTED_ELEMENT`, `PLUTOSVG_EXTERNAL_REF`, `PLUTOSVG_CURRENT_COLOR`, `PLUTOSVG_EMPTY_RENDER` |
 
