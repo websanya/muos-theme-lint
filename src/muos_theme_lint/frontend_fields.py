@@ -1,4 +1,4 @@
-"""Scheme field names and types from muOS frontend 411e7f006297bbd03f2c572eb1f15201ec8568a3.
+"""Scheme field names and types from muOS frontend c56a9ebc2b15059dce59b65835b5b5768400b44e.
 
 This is a runtime field inventory, not a JSON schema.
 """
@@ -172,6 +172,16 @@ FIELDS: dict[str, dict[str, str]] = {
             'HELP_BACKGROUND', 'HELP_BORDER', 'HELP_CONTENT', 'HELP_TITLE',
         ), 'hex'),
     },
+    'image_list': {
+        **dict.fromkeys((
+            'IMAGE_LIST_ALPHA', 'IMAGE_LIST_RADIUS', 'IMAGE_LIST_RECOLOUR_ALPHA', 'IMAGE_LIST_PAD_TOP',
+            'IMAGE_LIST_PAD_BOTTOM', 'IMAGE_LIST_PAD_LEFT', 'IMAGE_LIST_PAD_RIGHT', 'IMAGE_PREVIEW_ALPHA',
+            'IMAGE_PREVIEW_RADIUS', 'IMAGE_PREVIEW_RECOLOUR_ALPHA',
+        ), 'int'),
+        **dict.fromkeys((
+            'IMAGE_LIST_RECOLOUR', 'IMAGE_PREVIEW_RECOLOUR',
+        ), 'hex'),
+    },
     'keyboard': {
         **dict.fromkeys((
             'OSK_BACKGROUND_ALPHA', 'OSK_BORDER_ALPHA', 'OSK_RADIUS', 'OSK_TEXT_ALPHA', 'OSK_TEXT_FOCUS_ALPHA',
@@ -211,8 +221,8 @@ FIELDS: dict[str, dict[str, str]] = {
         **dict.fromkeys((
             'STATIC_ALIGNMENT', 'CONTENT_ITEM_COUNT', 'CONTENT_ITEM_HEIGHT', 'CONTENT_ITEM_SPACING',
             'CONTENT_SIZE_TO_CONTENT', 'CONTENT_ALIGNMENT', 'CONTENT_PADDING_LEFT', 'CONTENT_PADDING_TOP',
-            'CONTENT_HEIGHT', 'ANIMATED_BACKGROUND', 'RANDOM_BACKGROUND', 'IMAGE_OVERLAY', 'NAVIGATION_TYPE',
-            'MENU_STYLE', 'ANTIALIASING', 'LABEL_WIDTH', 'PEEK_OPACITY',
+            'CONTENT_HEIGHT', 'CONTENT_WIDTH', 'ANIMATED_BACKGROUND', 'RANDOM_BACKGROUND', 'IMAGE_OVERLAY',
+            'NAVIGATION_TYPE', 'MENU_STYLE', 'ANTIALIASING', 'LABEL_WIDTH', 'PEEK_OPACITY',
         ), 'int'),
         **dict.fromkeys((
             'MENU_STYLE_NAME',

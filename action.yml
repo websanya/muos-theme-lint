@@ -10,7 +10,7 @@ inputs:
     description: "Path to the muOS theme directory to validate"
     required: true
   resolution:
-    description: "Target screen resolution (e.g. 640x480)"
+    description: "SVG raster preview size for the optional blank-render check (e.g. 640x480); not theme resolution folder selection"
     required: false
     default: "640x480"
   format:
@@ -18,11 +18,11 @@ inputs:
     required: false
     default: "text"
   strict:
-    description: "Fail on warnings as well as errors (true or false)"
+    description: "Fail on warnings as well as errors (true, 1 or yes)"
     required: false
     default: "false"
   no-raster:
-    description: "Skip optional rsvg-convert/plutosvg blank-render check (true or false)"
+    description: "Skip optional rsvg-convert/plutosvg blank-render check (true, 1 or yes)"
     required: false
     default: "false"
 
@@ -39,11 +39,26 @@ runs:
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_NO_RASTER: ${{ inputs.no-raster }}
       run: |
+        if ! command -v python3 >/dev/null 2>&1; then
+          echo "error: python3 not found on PATH" >&2
+          exit 1
+        fi
+        if ! python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)' >/dev/null 2>&1; then
+          echo "error: muos-theme-lint requires Python >= 3.12" >&2
+          python3 --version >&2 || true
+          exit 1
+        fi
+        truthy() {
+          case "$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
+            true | 1 | yes) return 0 ;;
+            *) return 1 ;;
+          esac
+        }
         args=(validate --res "$INPUT_RES" --format "$INPUT_FORMAT")
-        if [ "$INPUT_STRICT" = "true" ]; then
+        if truthy "$INPUT_STRICT"; then
           args+=(--strict)
         fi
-        if [ "$INPUT_NO_RASTER" = "true" ]; then
+        if truthy "$INPUT_NO_RASTER"; then
           args+=(--no-raster)
         fi
         args+=(-- "$INPUT_THEME_DIR")

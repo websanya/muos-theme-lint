@@ -31,7 +31,6 @@ class Finding:
         if not self.code:
             raise ValueError("code must not be empty")
 
-
     def to_dict(self) -> dict[str, str]:
         return {
             "severity": self.severity,
@@ -79,9 +78,11 @@ class LintReport:
             return 1
         return 0
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, strict: bool = False) -> dict[str, Any]:
         return {
             "ok": self.ok,
+            "strict": strict,
+            "passed": self.exit_code(strict=strict) == 0,
             "theme_dir": self.theme_dir,
             "errors": [finding.to_dict() for finding in self.errors],
             "warnings": [finding.to_dict() for finding in self.warnings],
