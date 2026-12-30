@@ -22,12 +22,31 @@ from pathlib import Path
 from typing import Any
 
 from . import plutosvg
+from .frontend_fields import FIELDS
 from .models import Finding, LintReport
 
 SCHEME_SUFFIXES = (".ini",)
 _MAX_INI_BYTES = 1 * 1024 * 1024
 
 METADATA_FILES = ("name.txt", "version.txt", "credits.txt")
+
+SPLASH_ROLES = ("bootlogo", "reboot", "shutdown", "charge", "load", "reset")
+
+KNOWN_MUOS_VERSION_PREFIXES = (
+    "2612_SUPERNOVA", "2612.0_SUPERNOVA", "2606.0_ANDROMEDA",
+    "2601.2_MIDNIGHT_JACARANDA", "2601.1_FUNKY_JACARANDA", "2601.0_JACARANDA",
+    "2508.4_LOOSE_GOOSE", "2508.3_GOLDEN_GOOSE", "2508.2_SILLY_GOOSE",
+    "2508.1_CANADA_GOOSE", "2508.0_GOOSE", "Edge",
+)
+
+_LEGACY_IGNORED_KEYS = {
+    "font": frozenset({
+        "FONT_HEADER_TEXT_PAD_TOP", "FONT_HEADER_TEXT_PAD_BOTTOM",
+        "FONT_FOOTER_TEXT_PAD_TOP", "FONT_FOOTER_TEXT_PAD_BOTTOM",
+    }),
+    "dialogue": frozenset({"DIALOGUE_RADIUS_BUTTON"}),
+    "counter": frozenset({"COUNTER_ENABLED"}),
+}
 
 # [grid] NAVIGATION_TYPE=4 is list-style navigation; it breaks on grids
 # that only have one row or one column to move through.
@@ -152,36 +171,52 @@ def _is_uk_exception(key: str) -> bool:
 def _check_metadata(theme: Path, report: LintReport) -> None:
     for filename in METADATA_FILES:
         path = theme / filename
+        optional = filename == "credits.txt"
+        severity = "warning" if optional else "error"
+        if path.is_symlink():
+            report.add(Finding("error", "UNSAFE_SYMLINK", f"symlink {filename} skipped", filename))
+            continue
         if not path.is_file():
-            report.add(
-                Finding("error", "METADATA_MISSING", f"required file {filename} is missing", filename)
-            )
+            label = "optional file" if optional else "required file"
+            report.add(Finding(severity, "METADATA_MISSING", f"{label} {filename} is missing", filename))
             continue
         try:
+            if path.stat().st_size > _MAX_INI_BYTES:
+                report.add(
+                    Finding(severity, "METADATA_TOO_LARGE", f"{filename} exceeds {_MAX_INI_BYTES} byte limit", filename)
+                )
+                continue
             content = path.read_text(encoding="utf-8", errors="replace")
         except OSError as exc:
-            report.add(Finding("error", "METADATA_MISSING", f"cannot read {filename}: {exc}", filename))
+            report.add(Finding(severity, "METADATA_MISSING", f"cannot read {filename}: {exc}", filename))
             continue
         if not content.strip():
-            report.add(Finding("error", "METADATA_EMPTY", f"{filename} is empty", filename))
+            report.add(Finding(severity, "METADATA_EMPTY", f"{filename} is empty", filename))
+            continue
+        if filename == "version.txt":
+            lines = content.splitlines()
+            first = lines[0].strip() if lines else ""
+            if first and not first.startswith(KNOWN_MUOS_VERSION_PREFIXES):
+                report.add(
+                    Finding(
+                        "warning",
+                        "VERSION_INCOMPATIBLE",
+                        f"version.txt first line {first!r} does not start with a known muOS version prefix",
+                        filename,
+                    )
+                )
 
 
 def _resolve_active_target(theme: Path, target: str) -> Path | None:
     theme_root = theme.resolve()
-    clean = target[len("alternate/"):] if target.startswith("alternate/") else target
+    clean = target
     if clean in ("", ".", "..") or "/" in clean or "\\" in clean:
         return None
-    candidates: list[Path] = []
-    if clean.endswith(SCHEME_SUFFIXES):
-        candidates.append(theme / "alternate" / clean)
-        candidates.append(theme / clean)
-    else:
-        candidates.append(theme / "alternate" / f"{clean}.json")
-        candidates.append(theme / "alternate" / clean)
-        candidates.extend(_json_scheme_files(theme / "alternate" / clean)[0])
-        candidates.append(theme / "alternate" / f"{clean}.ini")
-        candidates.append(theme / "alternate" / f"{clean}.muxalt")
-        candidates.append(theme / f"{clean}.ini")
+    candidates: list[Path] = [
+        theme / "alternate" / f"{clean}.json",
+        theme / "alternate" / f"{clean}.ini",
+        theme / "alternate" / f"{clean}.muxalt",
+    ]
     for candidate in candidates:
         try:
             resolved = candidate.resolve()
@@ -190,9 +225,18 @@ def _resolve_active_target(theme: Path, target: str) -> Path | None:
             continue
         if resolved.is_file() and _is_safe_theme_file(candidate, theme_root):
             return resolved
-        if (candidate.is_dir() and not candidate.is_symlink()
-                and not (theme / "alternate").is_symlink()):
-            return resolved
+    directory = theme / "alternate" / clean
+    if (
+        directory.is_dir()
+        and not directory.is_symlink()
+        and not (theme / "alternate").is_symlink()
+    ):
+        try:
+            resolved = directory.resolve()
+            resolved.relative_to(theme_root)
+        except (OSError, ValueError):
+            return None
+        return resolved
     return None
 
 
@@ -204,11 +248,28 @@ def _check_active(theme: Path, report: LintReport) -> None:
     if not path.is_file():
         return
     try:
-        target = path.read_text(encoding="utf-8", errors="replace").strip()
+        if path.stat().st_size > _MAX_INI_BYTES:
+            report.add(
+                Finding("error", "INVALID_ACTIVE_ALT", f"active.txt exceeds {_MAX_INI_BYTES} byte limit", "active.txt")
+            )
+            return
+        with path.open("r", encoding="utf-8", errors="replace") as stream:
+            target = stream.readline().strip()
     except OSError as exc:
         report.add(Finding("error", "INVALID_ACTIVE_ALT", f"cannot read active.txt: {exc}", "active.txt"))
         return
     if not target:
+        return
+    lowered = target.lower()
+    if lowered.startswith("alternate/") or lowered.endswith((".ini", ".json", ".muxalt")):
+        report.add(
+            Finding(
+                "error",
+                "INVALID_ACTIVE_ALT",
+                f"active.txt references {target!r}; use the bare alternate name (no path prefix or scheme suffix)",
+                "active.txt",
+            )
+        )
         return
     resolved = _resolve_active_target(theme, target)
     if resolved is None:
@@ -265,7 +326,7 @@ def _json_scheme_files(theme: Path) -> tuple[list[Path], list[Path]]:
         return found
 
     base_files = documents(theme)
-    for role in ("bootlogo", "reboot", "shutdown"):
+    for role in SPLASH_ROLES:
         path = theme / f"{role}.json"
         if path.exists() or path.is_symlink():
             base_files.append(path)
@@ -305,6 +366,48 @@ def _json_unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _validate_splash_values(
+    data: dict[str, Any], rel: str, report: LintReport, splash_keys: frozenset[str]
+) -> None:
+    if not data:
+        report.add(Finding("warning", "SPLASH_VALUE", "splash JSON is empty", rel))
+        return
+    for key, value in sorted(data.items()):
+        if key not in splash_keys:
+            report.add(Finding("warning", "SPLASH_VALUE", f"unknown splash key {key!r}", rel))
+            continue
+        if key == "png_recolour_alpha":
+            if isinstance(value, bool):
+                parsed = None
+            elif isinstance(value, int):
+                parsed = value
+            elif isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value.strip()):
+                parsed = int(value.strip(), 10)
+            else:
+                parsed = None
+            if parsed is None or not 0 <= parsed <= 255:
+                report.add(
+                    Finding(
+                        "warning", "SPLASH_VALUE",
+                        f"splash key {key}={value!r} must be an integer 0..255", rel,
+                    )
+                )
+        elif isinstance(value, str):
+            text = value.strip()
+            digits = text[1:] if text.startswith("#") else text
+            if not _HEX6_RE.match(digits):
+                report.add(
+                    Finding(
+                        "warning", "SPLASH_VALUE",
+                        f"splash key {key}={value!r} must be 6 hex digits (optional '#')", rel,
+                    )
+                )
+        else:
+            report.add(
+                Finding("warning", "SPLASH_VALUE", f"splash key {key}={value!r} must be a 6-digit hex string", rel)
+            )
+
+
 def _lint_json_scheme(path: Path, theme: Path, report: LintReport) -> tuple[bool, dict[str, Any] | None]:
     rel = _relative(path, theme)
     if not _is_safe_theme_file(path, theme.resolve()):
@@ -326,15 +429,13 @@ def _lint_json_scheme(path: Path, theme: Path, report: LintReport) -> tuple[bool
     except (OSError, UnicodeDecodeError, ValueError, RecursionError) as exc:
         report.add(Finding("error", "JSON_PARSE", f"cannot parse theme JSON: {type(exc).__name__}", rel))
         return True, None
-    splash_keys = {"background_colour", "background_gradient_colour", "png_recolour", "png_recolour_alpha"}
-    splash_suffixes = ("_bootlogo", "_charge", "_load", "_reboot", "_reset", "_shutdown")
+    splash_keys = frozenset({"background_colour", "background_gradient_colour", "png_recolour", "png_recolour_alpha"})
+    splash_suffixes = tuple(f"_{role}" for role in SPLASH_ROLES)
     alt_splash = path.parent.name == "alternate" and path.stem.lower().endswith(splash_suffixes)
-    root_splash = path.parent == theme and path.stem in {"bootlogo", "reboot", "shutdown"}
-    if (alt_splash or root_splash) and data and set(data) <= splash_keys:
+    root_splash = path.parent == theme and path.stem.lower() in SPLASH_ROLES
+    if alt_splash or root_splash:
+        _validate_splash_values(data, rel, report, splash_keys)
         return False, None
-    if root_splash:
-        report.add(Finding("warning", "JSON_UNCHECKED", "unrecognized splash JSON", rel))
-        return True, None
 
     from .effective import inspect_document
 
@@ -371,9 +472,10 @@ def _check_scheme_spelling(items: dict[str, str], rel: str, report: LintReport) 
             )
 
 
-def _check_color_values(items: dict[str, str], rel: str, report: LintReport) -> None:
+def _check_color_values(section: str, items: dict[str, str], rel: str, report: LintReport) -> None:
+    fields = FIELDS.get(section.lower(), {})
     for key, value in sorted(items.items()):
-        if not _is_color_key(key):
+        if fields.get(key) != "hex":
             continue
         text = value.strip()
         if not text:
@@ -401,7 +503,8 @@ def _check_color_values(items: dict[str, str], rel: str, report: LintReport) -> 
 
 def _check_alpha_values(items: dict[str, str], rel: str, report: LintReport) -> None:
     for key, value in sorted(items.items()):
-        if not key.upper().endswith("_ALPHA"):
+        upper = key.upper()
+        if not (upper.endswith("_ALPHA") or upper.endswith("_ALPHA_FOCUS")):
             continue
         text = value.strip()
         try:
@@ -411,7 +514,7 @@ def _check_alpha_values(items: dict[str, str], rel: str, report: LintReport) -> 
                 Finding(
                     "error",
                     "ALPHA_TYPE",
-                    f"{key}={text!r} - *_ALPHA must be an integer 0..255",
+                    f"{key}={text!r} - *_ALPHA and *_ALPHA_FOCUS must be an integer 0..255",
                     rel,
                 )
             )
@@ -421,10 +524,26 @@ def _check_alpha_values(items: dict[str, str], rel: str, report: LintReport) -> 
                 Finding(
                     "error",
                     "ALPHA_RANGE",
-                    f"{key}={number} - *_ALPHA must be within 0..255",
+                    f"{key}={number} - *_ALPHA and *_ALPHA_FOCUS must be within 0..255",
                     rel,
                 )
             )
+
+
+def _check_unknown_ini_keys(section: str, items: dict[str, str], rel: str, report: LintReport) -> None:
+    fields = FIELDS.get(section.lower(), {})
+    legacy = _LEGACY_IGNORED_KEYS.get(section.lower(), frozenset())
+    for key in sorted(items):
+        if key in fields or key in legacy:
+            continue
+        report.add(
+            Finding(
+                "warning",
+                "UNKNOWN_INI_KEY",
+                f"[{section}] {key} is not a known frontend scheme field",
+                rel,
+            )
+        )
 
 
 def _check_supernova_ignored_keys(section: str, items: dict[str, str], rel: str, report: LintReport) -> None:
@@ -491,6 +610,8 @@ def _check_grid_navigation(section: configparser.SectionProxy, rel: str, report:
             cols = int(cols_found[1].strip(), 10)
         except ValueError:
             cols = None
+    if (rows is not None and rows == 0) or (cols is not None and cols == 0):
+        return
     if (rows is not None and rows == 1) or (cols is not None and cols == 1):
         if rows == 1 and cols == 1:
             dimension = "single-row and single-column"
@@ -514,12 +635,33 @@ def _check_contrast(
     section_name: str,
     rel: str,
     report: LintReport,
+    effective_bg: str | None = None,
+    text_alpha: str | None = None,
+    bg_alpha: str | None = None,
 ) -> None:
     items = _section_items(section)
     focus = _first_present(items, _FOCUS_KEY_ALIASES)
     background = _first_present(items, _BG_KEY_ALIASES)
     if focus is None or background is None:
         return
+    lower = section_name.lower()
+    if text_alpha is None:
+        text_alpha = items.get("CELL_FOCUS_TEXT_ALPHA" if lower == "grid" else "LIST_FOCUS_TEXT_ALPHA")
+    if text_alpha is not None and text_alpha.strip() == "0":
+        return
+    if bg_alpha is None:
+        bg_alpha = items.get(
+            "CELL_FOCUS_BACKGROUND_ALPHA" if lower == "grid" else "LIST_FOCUS_BACKGROUND_ALPHA"
+        )
+    if bg_alpha is not None:
+        try:
+            alpha_value = int(bg_alpha.strip(), 10)
+        except ValueError:
+            alpha_value = 255
+        if alpha_value < 128:
+            if effective_bg is None:
+                return
+            background = ("BACKGROUND", effective_bg)
     focus_rgb = parse_hex_color(focus[1])
     bg_rgb = parse_hex_color(background[1])
     if focus_rgb is None or bg_rgb is None:
@@ -531,10 +673,10 @@ def _check_contrast(
         f"(WCAG wants ≥ 3.0, preferably ≥ 4.5)"
     )
     if ratio < 3.0:
-        code = "LOW_CONTRAST_GRID_FOCUS" if section_name.lower() == "grid" else "LOW_CONTRAST_FOCUS"
+        code = "LOW_CONTRAST_GRID_FOCUS" if lower == "grid" else "LOW_CONTRAST_FOCUS"
         report.add(Finding("error", code, detail, rel))
     elif ratio < 4.5:
-        code = "MED_CONTRAST_GRID_FOCUS" if section_name.lower() == "grid" else "MED_CONTRAST_FOCUS"
+        code = "MED_CONTRAST_GRID_FOCUS" if lower == "grid" else "MED_CONTRAST_FOCUS"
         report.add(Finding("warning", code, detail, rel))
 
 
@@ -637,8 +779,9 @@ def lint_scheme_file(
         lowered = name.strip().lower()
         if not semantic_only:
             _check_scheme_spelling(items, rel, report)
-            _check_color_values(items, rel, report)
+            _check_color_values(lowered, items, rel, report)
             _check_supernova_ignored_keys(lowered, items, rel, report)
+            _check_unknown_ini_keys(lowered, items, rel, report)
         if semantic:
             _check_alpha_values(items, rel, report)
             _check_counter_separator(section, rel, report)
@@ -669,7 +812,7 @@ def _check_deprecated_glyphs(theme: Path, report: LintReport) -> None:
 def _check_svgs(theme: Path, report: LintReport, raster: plutosvg.RasterCheckCache | None) -> int:
     svg_count = 0
     theme_root = theme.resolve()
-    for path in sorted(theme.rglob("*.svg")):
+    for path in sorted(p for p in theme.rglob("*") if (p.is_symlink() or p.is_file()) and p.suffix.lower() == ".svg"):
         if path.is_symlink() or not _is_safe_theme_file(path, theme_root):
             report.add(
                 Finding("error", "UNSAFE_SYMLINK", "symlink SVG outside theme root skipped", _relative(path, theme))

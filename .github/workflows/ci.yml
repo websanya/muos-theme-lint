@@ -53,3 +53,25 @@ jobs:
         with:
           theme-dir: tests/fixtures/minimal-theme
           no-raster: "true"
+      - name: Create negative self-test fixture
+        run: |
+          fixture="$RUNNER_TEMP/broken-theme"
+          mkdir -p "$fixture"
+          printf '[grid]\nNAVIGATION_TYPE = 4\nROW_COUNT = 1\n' > "$fixture/scheme.ini"
+      - name: Negative composite GitHub Action self-test
+        id: negative-self-test
+        continue-on-error: true
+        uses: ./
+        with:
+          theme-dir: ${{ runner.temp }}/broken-theme
+          no-raster: "true"
+      - name: Assert negative self-test failed
+        run: |
+          outcome="${{ steps.negative-self-test.outcome }}"
+          if [ "$outcome" != "failure" ]; then
+            echo "negative self-test outcome was '$outcome', expected 'failure'" >&2
+            exit 1
+          fi
+          report="$(PYTHONPATH=src python3 -P -m muos_theme_lint validate --no-raster --format json -- "$RUNNER_TEMP/broken-theme" || true)"
+          echo "$report" | grep -q '"code": "METADATA_MISSING"'
+          echo "negative self-test failed as expected (outcome: $outcome, METADATA_MISSING verified)"

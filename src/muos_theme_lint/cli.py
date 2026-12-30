@@ -48,10 +48,9 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("theme_dir", help="path to the theme directory")
     validate.add_argument(
         "--res",
-
         default="640x480",
-        help="device resolution used for the optional raster check "
-        "(default: 640x480)",
+        help="SVG raster preview size for the optional blank-render check "
+        "(default: 640x480); does not select which theme resolution folder is validated",
     )
     validate.add_argument(
         "--format",
@@ -122,7 +121,7 @@ def cmd_validate(args: argparse.Namespace) -> int:
         return EXIT_USAGE
 
     if args.format == "json":
-        print(json.dumps(report.to_dict(), indent=2, ensure_ascii=False))
+        print(json.dumps(report.to_dict(strict=args.strict), indent=2, ensure_ascii=False))
     else:
         print(_format_text(report, str(Path(args.theme_dir)), args.strict))
     return report.exit_code(strict=args.strict)
@@ -146,7 +145,10 @@ def cmd_render(args: argparse.Namespace) -> int:
         )
         return EXIT_FAILURE
 
-    if not any(path.is_file() for path in svg_dir.rglob("*.svg")):
+    has_svg = any(
+        path.suffix.lower() == ".svg" and path.is_file() for path in svg_dir.rglob("*")
+    )
+    if not has_svg:
         print(f"error: no SVG files under {svg_dir}", file=sys.stderr)
         return EXIT_USAGE
 

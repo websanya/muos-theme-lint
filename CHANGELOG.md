@@ -2,6 +2,26 @@
 
 All notable changes to `muos-theme-lint` are documented in this file.
 
+## [0.2.1], 2026-12-30
+
+### Added
+- Completed the muOS 2612 (`c56a9eb`) frontend field inventory to 417 fields across 27 sections (`image_list` 12 fields and `misc.CONTENT_WIDTH`) and added `scripts/check_frontend_fields.py` to cross-check against `theme.c` (#6).
+- New rule codes: `VERSION_INCOMPATIBLE`, `UNKNOWN_RESOLUTION_DIR`, `UNKNOWN_INI_KEY`, `SPLASH_VALUE`, `JSON_HEX_LENGTH`, `METADATA_TOO_LARGE`, and `PLUTOSVG_INVALID_VIEWBOX` (#6).
+- Effective scheme evaluation now runs for INI-only themes as well, including `ARCHIVE_UNCHECKED` warnings for `alternate/*.muxalt` without requiring `theme.json`, and keeps winning source file provenance on emitted findings (#6).
+- Recognition of all six runtime splash JSON roles (`bootlogo`, `reboot`, `shutdown`, `charge`, `load`, `reset`) at theme root and `alternate/`, matching `/opt/muos/script/var/theme.sh`, with optional `#` hex and integer/digit-string alpha validation (#6).
+- `LintReport.to_dict(strict=...)` now includes `strict` and `passed` booleans (#6).
+- Composite GitHub Action checks Python >= 3.12, accepts case-insensitive booleans (`true`/`1`/`yes`), and CI adds a negative Action self-test (#6).
+
+### Changed
+- **Breaking (`active.txt`):** `active.txt` now matches runtime `theme.c` behavior by reading line 1 only and rejecting `alternate/` prefixes and `.ini`/`.json`/`.muxalt` suffixes (`INVALID_ACTIVE_ALT`) (#6).
+- **Breaking (`png_is_blank`):** `png_is_blank()` now returns `(bool, str)` instead of `bool`, and only reports empty/zero-size or fully transparent images (RGBA/GA, palette, grayscale/RGB `tRNS`) as blank; solid opaque fills are no longer blank (#6).
+- `credits.txt` missing or empty is now a `warning` instead of an `error` (#6).
+- Contrast evaluation is now alpha-aware (skips focus text alpha `0`, evaluates focus background alpha `< 128` against effective `[background] BACKGROUND`) and `GRID_NAV_SINGLE_LINE` skips disabled grids (`ROW_COUNT=0` or `COLUMN_COUNT=0`) (#6).
+- PlutoSVG rules match `plutosvg.c`: plain `<!DOCTYPE>` without `<!ENTITY>` or internal subset `[` is allowed; UTF-16 BOMs, non-`<?xml` processing instructions, and prefixed roots fail `PLUTOSVG_XML_PARSE`; `viewBox` validates four finite numbers and downgrades to warning when positive `width`/`height` are present; `<text>`, `<tspan>`, `<mask>`, `<pattern>`, `<marker>`, `<switch>`, `<a>`, `<clipPath>`, `<animate>`, `<animateTransform>`, and `<set>` warn; `currentColor` honours ancestor `color` and warns when unresolved (#6).
+- Fixed `tRNS` transparency handling across palette, grayscale, and RGB PNGs in `png_is_blank()` and preserved dangling `.svg` symlink reporting (`UNSAFE_SYMLINK`) (#6).
+- Raster helpers reject symlinked and oversized (> 4 MiB) SVGs before invoking external tools, discover `.svg` case-insensitively, and name the renderer (`rsvg-convert` vs `plutosvg`) in `PLUTOSVG_EMPTY_RENDER` (#6).
+- Updated README rule table and scope boundaries (`--res` / `resolution` sets SVG raster preview size only; 417 fields pinned to `c56a9eb`; unpacked directories only) (#6).
+
 ## [0.2.0], 2026-12-30
 
 ### Added
