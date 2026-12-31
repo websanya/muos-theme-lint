@@ -1107,3 +1107,61 @@ def test_json_report_strict_and_passed(tmp_path: Path, capsys: pytest.CaptureFix
     assert rc == 0
     assert payload["strict"] is False
     assert payload["passed"] is True
+
+
+# -- CLI: preview-size/--res alias and archive-file rejection ----------------------------
+
+
+def test_validate_preview_size_and_res_alias(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from muos_theme_lint import cli as cli_mod
+
+    parsed = cli_mod.build_parser().parse_args(
+        ["validate", "t", "--preview-size", "320x240"]
+    )
+    assert parsed.preview_size == "320x240"
+    parsed = cli_mod.build_parser().parse_args(["validate", "t", "--res", "320x240"])
+    assert parsed.preview_size == "320x240"
+
+    _write_minimal_valid_theme(tmp_path)
+    assert main(["validate", str(tmp_path), "--preview-size", ""]) == 2
+    assert main(["validate", str(tmp_path), "--preview-size", "bad"]) == 2
+
+    captured_raster_sizes: list[int] = []
+    real_validate = cli_mod.validate_theme
+
+    def spy(theme_dir: str, **kwargs: object) -> object:
+        rs = kwargs.get("raster_size")
+        if isinstance(rs, int):
+            captured_raster_sizes.append(rs)
+        return real_validate(theme_dir, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(cli_mod, "validate_theme", spy)
+    assert main(["validate", str(tmp_path), "--preview-size", "320x240", "--no-raster"]) == 0
+    assert main(["validate", str(tmp_path), "--res", "320x240", "--no-raster"]) == 0
+    assert captured_raster_sizes == [240, 240]
+
+
+@pytest.mark.parametrize(
+    "filename,expected",
+    [
+        ("demo.muxthm", "unpack the archive first"),
+        ("demo.muxzip", "unpack the archive first"),
+        ("demo.muxalt", "unpack the archive first"),
+        ("DEMO.MUXTHM", "unpack the archive first"),
+        ("notes.txt", "expected an unpacked theme directory"),
+    ],
+)
+def test_validate_rejects_archive_file_with_unpack_hint(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    filename: str,
+    expected: str,
+) -> None:
+    archive = tmp_path / filename
+    archive.write_bytes(b"demo archive")
+    rc = main(["validate", str(archive), "--no-raster"])
+    captured = capsys.readouterr()
+    assert rc == 2
+    assert expected in captured.err

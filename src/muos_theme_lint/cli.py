@@ -2,7 +2,8 @@
 
 Subcommands:
 
-* ``validate <theme_dir>`` - full theme lint (``--res``, ``--format``,
+* ``validate <theme_dir>`` - full theme lint (``--preview-size`` with
+  ``--res`` kept as a backward-compatible alias, ``--format``,
   ``--strict``, ``--no-raster``)
 * ``render <svg_dir> --out <dir>`` - rasterise every SVG with rsvg-convert
   or plutosvg (via :func:`muos_theme_lint.plutosvg.render_svg_dir`) and
@@ -47,10 +48,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate.add_argument("theme_dir", help="path to the theme directory")
     validate.add_argument(
+        "--preview-size",
         "--res",
+        dest="preview_size",
         default="640x480",
-        help="SVG raster preview size for the optional blank-render check "
-        "(default: 640x480); does not select which theme resolution folder is validated",
+        help=(
+            "SVG raster preview size for the optional blank-render check "
+            "(default: 640x480); --res is kept as an alias; does not select "
+            "which theme resolution folder is validated"
+        ),
     )
     validate.add_argument(
         "--format",
@@ -83,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
 def _parse_res(value: str) -> tuple[int, int]:
     match = _RES_RE.match(value.strip())
     if not match:
-        raise ValueError(f"--res must look like 640x480, got {value!r}")
+        raise ValueError(f"--preview-size must look like 640x480, got {value!r}")
     return int(match.group(1)), int(match.group(2))
 
 
@@ -106,9 +112,30 @@ def _format_text(report: LintReport, theme_dir: str, strict: bool) -> str:
 
 def cmd_validate(args: argparse.Namespace) -> int:
     try:
-        width, height = _parse_res(args.res)
+        width, height = _parse_res(args.preview_size)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+    theme_path = Path(args.theme_dir)
+    try:
+        is_file = theme_path.is_file()
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    if is_file:
+        suffix = theme_path.suffix.lower()
+        if suffix in (".muxthm", ".muxzip", ".muxalt"):
+            print(
+                "error: muos-theme-lint checks unpacked theme directories, "
+                f"not archive files ({args.theme_dir!r}); unpack the archive first",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                f"error: expected an unpacked theme directory, got file: {args.theme_dir!r}",
+                file=sys.stderr,
+            )
         return EXIT_USAGE
 
     raster_size = max(8, min(width, height))

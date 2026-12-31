@@ -2,7 +2,19 @@
 
 All notable changes to `muos-theme-lint` are documented in this file.
 
-## [0.2.1], 2026-12-30
+## [Unreleased]
+
+### Added
+- `--preview-size` CLI flag for the SVG raster preview size; `--res` is kept as a backward-compatible alias.
+- `preview-size` input for the GitHub Action (the legacy `resolution` input is still accepted).
+- `docs/rules.md` reference covering all 43 rule codes with severities, triggers, and fixes.
+- Russian documentation in `README.ru.md`.
+- Rejection of packaged `.muxthm`, `.muxzip`, and `.muxalt` file paths passed to `validate`, with exit code `2` and an unpack hint.
+
+### Changed
+- README onboarding rewrite: immediate scope line, `pipx` quick start with sample text and JSON output, a full GitHub Action workflow example, and an exit-code table.
+
+## [0.2.1] - 2026-12-30
 
 ### Added
 - Completed the muOS 2612 (`c56a9eb`) frontend field inventory to 417 fields across 27 sections (`image_list` 12 fields and `misc.CONTENT_WIDTH`) and added `scripts/check_frontend_fields.py` to cross-check against `theme.c` (#6).
@@ -22,7 +34,7 @@ All notable changes to `muos-theme-lint` are documented in this file.
 - Raster helpers reject symlinked and oversized (> 4 MiB) SVGs before invoking external tools, discover `.svg` case-insensitively, and name the renderer (`rsvg-convert` vs `plutosvg`) in `PLUTOSVG_EMPTY_RENDER` (#6).
 - Updated README rule table and scope boundaries (`--res` / `resolution` sets SVG raster preview size only; 417 fields pinned to `c56a9eb`; unpacked directories only) (#6).
 
-## [0.2.0], 2026-12-30
+## [0.2.0] - 2026-12-30
 
 ### Added
 - Supernova 2612 effective INI + JSON scheme load-order validation across discovered resolutions, screens, and alternatives (#3).
@@ -34,14 +46,14 @@ All notable changes to `muos-theme-lint` are documented in this file.
 - Support for `alternate/<file>` targets in `active.txt`, with path traversal rejection.
 - Fallback semantic checks for each INI file above 4096 effective scheme combinations.
 
-## [0.1.1], 2026-12-14
+## [0.1.1] - 2026-12-14
 
 ### Fixed
 - Blocked symlinks and paths resolving outside the theme directory across INI and SVG scans, and enforced size limits (`stat().st_size`) before reading files.
 - Tightened `PLUTOSVG_EXTERNAL_REF` to a case-insensitive allowlist (`#fragment` and `data:` only, including `url(...)` attributes) so uppercase or relative external refs are caught before rasterization.
 - Added `utf-8-sig` and `=`-only INI parsing via `read_file()`, skipped binary `.muxalt` archives from INI parsing, escaped newlines in CLI findings, and passed `--` before `theme-dir` in `action.yml`.
 
-## [0.1.0], 2026-12-14
+## [0.1.0] - 2026-12-14
 
 ### Added
 - Static muOS theme validator covering metadata (`name.txt`, `version.txt`, `credits.txt`), `active.txt`, INI scheme traps (`RECOLOUR` vs `COLOUR`, `#` hex prefix, quoted `COUNTER_TEXT_SEPARATOR`, alpha bounds), `[grid] NAVIGATION_TYPE=4` single-line bug, WCAG contrast checks across alternates, `EXPLORE_GRID_BLANK`, and deprecated `favourite.svg`.

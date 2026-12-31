@@ -9,8 +9,12 @@ inputs:
   theme-dir:
     description: "Path to the muOS theme directory to validate"
     required: true
+  preview-size:
+    description: "SVG raster preview size for the optional blank-render check (e.g. 640x480); overrides resolution; not theme resolution folder selection"
+    required: false
+    default: ""
   resolution:
-    description: "SVG raster preview size for the optional blank-render check (e.g. 640x480); not theme resolution folder selection"
+    description: "Legacy alias for preview-size (e.g. 640x480); not theme resolution folder selection"
     required: false
     default: "640x480"
   format:
@@ -34,6 +38,7 @@ runs:
       env:
         ACTION_PATH: ${{ github.action_path }}
         INPUT_THEME_DIR: ${{ inputs.theme-dir }}
+        INPUT_PREVIEW_SIZE: ${{ inputs.preview-size }}
         INPUT_RES: ${{ inputs.resolution }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_STRICT: ${{ inputs.strict }}
@@ -54,7 +59,8 @@ runs:
             *) return 1 ;;
           esac
         }
-        args=(validate --res "$INPUT_RES" --format "$INPUT_FORMAT")
+        effective_res="${INPUT_PREVIEW_SIZE:-$INPUT_RES}"
+        args=(validate --preview-size "$effective_res" --format "$INPUT_FORMAT")
         if truthy "$INPUT_STRICT"; then
           args+=(--strict)
         fi
